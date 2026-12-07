@@ -552,7 +552,5 @@ Open a Pull Request targeting `main`, describe the changes and tests, request a 
 - [Digilent Nexys A7-100T Master XDC](https://github.com/Digilent/digilent-xdc/blob/master/Nexys-A7-100T-Master.xdc)
 - [AMD Vivado Documentation](https://docs.amd.com/)
 - VESA **640 × 480** VGA timing specification
-- *Keep Talking and Nobody Explodes* — inspiration for the two-player cooperative concept
-- CPE222 Project Proposal and GP-15 Future Implementation document — design requirements and work allocation
 
 This project is developed for academic use. Any third-party code, designs, or assets incorporated into the project should be credited in the repository and final report.
