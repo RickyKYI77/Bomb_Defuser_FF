@@ -230,7 +230,7 @@ flowchart TD
 | Breadboard | Physical wire puzzle |
 | 10 coloured jumper wires | Removable puzzle wires |
 | Ground jumper wire | Common ground connection |
-| External vibration sensor | Motion-sensitive strike detection |
+| Built-in vibration sensor | Motion-sensitive strike detection |
 | Printed instruction manual | Instructions for Player 2 |
 | Compatible audio device | Sound effects |
 
@@ -246,7 +246,6 @@ flowchart TD
 | `BTNU / BTNL / BTNR / BTND` | Colour memory choices |
 | `SW15` | Sound enable |
 | `Pmod JA/JB` | 10 physical wire inputs |
-| `Pmod JC1` | External vibration sensor input |
 | `VGA` | Gameplay display |
 | `LEDs` | Progress, strikes and sensor status |
 | `Seven-segment display` | Countdown and strike count |
@@ -338,19 +337,10 @@ For more wiring details, see
 
 ## Shake Detection
 
-The game uses an external digital vibration sensor connected
-to Pmod JC1 on the Nexys A7.
+The game uses a built-in digital vibration sensor on the Nexys A7.
 
 The `shake_sensor.v` module processes the sensor signal and
 generates a strike pulse when a vibration event is detected.
-
-### Sensor connections
-
-| Sensor pin | Nexys A7 connection |
-| --- | --- |
-| Digital output (DO) | JC1 |
-| GND | JC5 |
-| VCC | JC6 (3.3 V) |
 
 ### Activation by game state
 
