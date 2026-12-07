@@ -1,0 +1,34 @@
+# Vivado generated files and directories
+.Xil/
+*.cache/
+*.runs/
+*.gen/
+*.sim/
+*.hw/
+*.ip_user_files/
+
+# Temporary files and simulation results
+*.jou
+*.log
+*.str
+*.wdb
+
+# Generated bitstreams and debug probes
+*.bit
+*.ltx
+
+# Local Vivado project files
+# Ignore .xpr only if your project can be
+# reproduced using committed sources/scripts.
+# *.xpr
+
+# Editor and operating system
+.vscode/
+.DS_Store
+Thumbs.db
+*.tmp
+*.bak
+
+# Python caches
+__pycache__/
+*.pyc
