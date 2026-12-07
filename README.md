@@ -11,29 +11,39 @@ Bomb Defuser is a cooperative digital-logic game running on the **Digilent Nexys
 **Goal:** Complete all four modules before the **3-minute timer** expires. Three strikes or an expired timer trigger **BOOM**; clearing all four modules triggers **DEFUSED**.
 
 > [!IMPORTANT]
-> **Implementation status:** The original source archive contains four game modules, including a **five-wire switch-based** puzzle. The **10 physical wires (Pmod JA/JB)** and **ADXL362 shake detection** are enhancements under implementation/testing. The hardware diagrams below describe the intended physical-wire design; do not assume the upgrades have passed full board testing until results are recorded.
+> **Implementation status:** The current version includes four
+> puzzle modules, 10 physical breadboard wires connected through
+> Pmod JA/JB, external vibration sensing through Pmod JC1,
+> VGA graphics, and sound effects.
+>
+> Initial hardware operation has been confirmed. Full gameplay,
+> shake detection, sound, and display verification are subject
+> to final hardware testing.
 
 ## Project at a glance
 
 | Item | Specification |
 | --- | --- |
-| **Development board** | Digilent Nexys A7-100T (`xc7a100tcsg324-1`) |
-| **Language / tools** | Verilog HDL · AMD/Xilinx Vivado · Git / GitHub |
-| **Display** | VGA, **640 × 480**, approximately 60 Hz |
-| **Players** | Two: board operator and instruction-giver |
-| **Gameplay** | Resistor wires → Binary → Logic gates → Colour memory |
-| **Game limit** | 3 minutes; 3 strikes maximum |
-| **External wire interface** | 10 fixed-color wires across Pmod JA and JB *(upgrade)* |
-| **Motion input** | Onboard ADXL362 accelerometer over SPI *(upgrade)* |
+| Development board | Digilent Nexys A7-100T |
+| FPGA part | xc7a100tcsg324-1 |
+| Language / tools | Verilog HDL, Vivado, Git / GitHub |
+| Display | VGA, 640 × 480, approximately 60 Hz |
+| Players | Two: board operator and instruction-giver |
+| Gameplay | Resistor wires → Binary → Logic gates → Colour memory |
+| Game limit | 3 minutes; 3 strikes maximum |
+| External wire interface | 10 removable coloured wires through Pmod JA/JB |
+| Motion input | External vibration sensor through Pmod JC1 |
+| Shake detection | Enabled during Levels 2–4 |
+| Sound | Countdown, strike, victory and failure effects |
 
 ## Contents
 
-- [Gameplay flow](#gameplay-flow)
+- [Gameplay flow (FSM)](#gameplay-flow-fsm)
 - [The four puzzle modules](#the-four-puzzle-modules)
 - [System architecture](#system-architecture)
 - [Hardware and controls](#hardware-and-controls)
 - [Physical wire detection and schematics](#physical-wire-detection-and-schematics)
-- [Accelerometer upgrade](#accelerometer-upgrade)
+- [Shake detection](#shake-detection)
 - [Repository structure](#repository-structure)
 - [Getting started with Vivado](#getting-started-with-vivado)
 - [Simulation and hardware verification](#simulation-and-hardware-verification)
@@ -41,50 +51,103 @@ Bomb Defuser is a cooperative digital-logic game running on the **Digilent Nexys
 - [Contributing](#contributing)
 - [References](#references)
 
-## Gameplay flow
+## Gameplay Flow (FSM)
 
-Each puzzle is shown **one level at a time**. The main game controller is a finite-state machine (FSM) that handles progress, strikes, the shared countdown, and end screens.
+The main game controller is implemented as a finite-state machine
+(FSM) consisting of seven states. The four puzzles are unlocked
+sequentially, with only one level active at a time.
+
+The FSM manages puzzle progression, the shared three-minute
+countdown, strike counting, shake detection, and the final
+victory or failure screens.
+
+The game starts when all 10 physical wires are connected,
+SW0–SW14 are down, and the centre button (BTNC) is pressed.
 
 ```mermaid
 flowchart TD
-    Idle[IDLE / START] --> W[01 - RESISTOR WIRES]
-    W -->|Solved| B[02 - BINARY CONVERSION]
-    B -->|Solved| L[03 - LOGIC GATES]
-    L -->|Solved| C[04 - COLOUR MEMORY]
-    C -->|Solved| Win[DEFUSED]
-    W -->|3 strikes or time up| Lose[BOOM]
+    Idle[IDLE / START]
+    W[01 - RESISTOR WIRES]
+    B[02 - BINARY CONVERSION]
+    L[03 - LOGIC GATES]
+    C[04 - COLOUR MEMORY]
+    Win[DEFUSED]
+    Lose[BOOM]
+
+    Idle -->|BTNC + all wires connected + switches down| W
+
+    W -->|Two correct wires removed| B
+    B -->|Correct binary answer| L
+    L -->|Correct logic inputs| C
+    C -->|All memory stages completed| Win
+
+    W -->|Strike below 3| W
+    B -->|Strike below 3| B
+    L -->|Strike below 3| L
+    C -->|Strike below 3| C
+
+    W -->|3 strikes or time up| Lose
     B -->|3 strikes or time up| Lose
     L -->|3 strikes or time up| Lose
     C -->|3 strikes or time up| Lose
-    Win -->|Restart| Idle
-    Lose -->|Restart| Idle
+
+    Win -->|BTNC - Restart| Idle
+    Lose -->|BTNC - Restart| Idle
 ```
 
-- **Success:** All four modules are solved before `00:00`.
-- **Failure:** Three strikes accumulate or the countdown reaches `00:00`.
-- **Feedback:** VGA puzzle status, countdown, three strike boxes, onboard LEDs, and seven-segment display.
-- **Replayability:** A 24-bit linear feedback shift register (LFSR) supplies puzzle parameters. Physical wire colors **never change their pin assignments**.
+### State Transition Rules
+
+- **IDLE:** Waits until all starting conditions are satisfied.
+- **WIRES:** The player must physically remove two correct
+  coloured wires based on the displayed resistor colour codes.
+- **BINARY:** The player converts the displayed decimal number
+  into a 4-bit binary value.
+- **LOGIC:** The player selects the correct logic gate inputs
+  to match the target output.
+- **COLOURS:** The player completes all three stages of the
+  colour memory puzzle.
+- **DEFUSED:** All four puzzles have been successfully completed.
+- **BOOM:** The player has received three strikes or the
+  countdown has reached zero.
+
+### Global Game Rules
+
+- All four levels share a single three-minute countdown.
+- An incorrect action adds one strike.
+- A non-fatal strike keeps the game in the current state.
+- Shake detection is enabled only during Levels 2–4.
+- A detected shake adds one strike.
+- Three strikes or an expired countdown results in BOOM.
+- Pressing BTNC after DEFUSED or BOOM returns the game to IDLE.
+- Pressing CPU_RESETN resets the game to IDLE from any state.
+- If no transition condition is satisfied, the FSM remains
+  in its current state.
 
 ## The four puzzle modules
 
 | Level | Puzzle | Objective | Player input |
 | :---: | --- | --- | --- |
-| **01** | **Resistor wires** | Decode a two-digit number and remove the two corresponding colored wires, in any order *(physical upgrade)*. | 10 Pmod JA/JB wire inputs; original uses `SW0–SW4` |
-| **02** | **Binary conversion** | Convert a decimal value from 1 to 15 into four-bit binary. | `SW11–SW8`, submit with `BTNC` |
-| **03** | **Logic gates** | Select A, B, C so two connected gates produce the target output. | `SW7–SW5`, submit with `BTNC` |
-| **04** | **Colour memory** | In three stages, press colors that **have not blinked**; avoid previously blinked colors. | `BTNU`, `BTNL`, `BTNR`, `BTND` |
+| 01 | Resistor wires | Remove two coloured wires matching the displayed digits. | 10 physical wires through Pmod JA/JB |
+| 02 | Binary conversion | Convert a decimal value from 1 to 15 into four-bit binary. | SW11–SW8, submit with BTNC |
+| 03 | Logic gates | Select A, B, C so two connected gates produce the target output. | SW7–SW5, submit with BTNC |
+| 04 | Colour memory | Complete three stages by selecting colours that have not blinked. | BTNU, BTNL, BTNR, BTND |
 
 ### 01 — Resistor wires
 
-The physical-wire upgrade displays **two different digits** from `0`–`9`. Each digit corresponds to its standard resistor color code. For example, **27** means **red** (`2`) and **violet** (`7`). The player can remove them **in either order**.
+The first level uses 10 physical coloured jumper wires
+connected to a breadboard through Pmod JA and JB.
 
-- The two target digits are chosen using the LFSR when the game is armed.
-- Removing a correct wire marks the corresponding digit **green** on the VGA screen.
-- Removing an incorrect wire adds **one strike**, counted only once for that wire.
-- The level is complete when **both correct wires** have been removed.
-- All 10 wires must be reconnected before a new game can start.
+The VGA screen displays two different digits from 0 to 9.
+Each digit corresponds to its standard resistor colour code.
 
-The original switch-based version remains the baseline until the physical sensor and updated puzzle checker have been fully integrated.
+For example, 27 means red (2) and violet (7).
+
+- The two target digits are generated using the LFSR.
+- The player removes both correct wires in either order.
+- Removing an incorrect wire adds a strike.
+- A removed wire remains marked as removed.
+- The level is completed when both correct wires are removed.
+- All 10 wires must be reconnected before starting a new game.
 
 ### 02 — Binary conversion
 
@@ -100,23 +163,40 @@ The VGA displays **two connected logic gates** and a target result. The operator
 
 This is a **reverse memory** puzzle—not a standard repeat-the-sequence game. Across three stages, the player must select the colors that **have not blinked**, without pressing colors already shown. The directional buttons provide the color choices.
 
-## System architecture
+## System Architecture
 
 ```mermaid
 flowchart TD
-    Switches[Buttons and switches] --> Input[Input synchronization / debounce]
-    Wires[10 physical wire inputs - upgrade] --> Input
-    Input --> Puzzles[Four puzzle modules]
-    Clock[100 MHz oscillator] --> Timing[Clock enables / countdown]
-    Random[24-bit LFSR] --> Control[Main game FSM]
-    Timing --> Control
-    Puzzles -->|solved / strike pulses| Control
-    Control --> Puzzles
-    Control --> Render[VGA renderer / sync]
-    Puzzles --> Render
-    Render --> Monitor[640 x 480 VGA monitor]
-    Control --> Output[LEDs / seven-segment / sound]
-    Motion[ADXL362 SPI and shake detector - upgrade] -.-> Control
+    Switches["Buttons and switches"] --> Input["Input synchronization and debounce"]
+    Wires["10 physical breadboard wires - JA/JB"] --> WireSense["Wire sensing and debounce"]
+
+    Input --> Puzzles["Four puzzle modules"]
+    WireSense --> Puzzles
+    WireSense -->|All wires connected| Control
+    Input -->|Start / restart| Control
+
+    Clock["100 MHz oscillator"] --> Timing["Clock enable generator"]
+    Timing --> Control["Main game FSM - Timer and strikes"]
+    Timing --> Puzzles
+
+    Random["24-bit LFSR"] --> Control
+
+    Puzzles -->|Solved / strike pulses| Control
+    Control -->|Module selection| Puzzles
+
+    Motion["External vibration sensor - JC1"] --> Shake["Shake detection"]
+    Control -->|Enable during Levels 2-4| Shake
+    Shake -->|Shake strike pulse| Control
+
+    Control --> Render["VGA renderer and synchronization"]
+    Puzzles -->|Puzzle display data| Render
+    Timing --> Render
+
+    Render --> Monitor["640 x 480 VGA monitor"]
+
+    Control --> Output["LEDs and seven-segment display"]
+    Control --> Beeper["Sound effect generator"]
+    Beeper --> Audio["Audio output"]
 ```
 
 | Verilog module | Role |
@@ -131,7 +211,12 @@ flowchart TD
 | `font_rom.v`, `gate_rom.v` | Text and gate graphic data |
 | `sevenseg.v`, `beeper.v` | Onboard displays and sound effects |
 
-**Upgrade modules in development:** `wire_sense` (10-wire synchronization, debounce, removal events), modified `mod_wires` (two-digit detection), `accel_spi` (ADXL362 SPI access), and `shake_detect` (threshold and cooldown).
+**Additional implemented modules:**
+
+- `wire_sense.v` — Synchronizes and debounces the 10 physical wire inputs and detects wire removal events.
+- `mod_wires.v` — Handles two-digit target generation, correct wire removal and strike detection.
+- `shake_sensor.v` — Processes external vibration sensor signals through Pmod JC1, with cooldown and false-trigger protection.
+- `beeper.v` — Generates countdown, strike, victory and failure sound effects.
 
 ## Hardware and controls
 
@@ -139,36 +224,62 @@ flowchart TD
 
 | Component | Purpose |
 | --- | --- |
-| Nexys A7-100T | Artix-7 FPGA, clock, controls, LEDs, display, and sensors |
-| VGA monitor and VGA cable | 640 × 480 gameplay interface |
+| Nexys A7-100T | FPGA development board |
+| VGA monitor and compatible cable | 640 × 480 gameplay display |
 | USB cable | Board power and JTAG programming |
-| Ten removable colored wires and secure connections *(upgrade)* | Physical wire puzzle |
-| Pmod JA and JB connections *(upgrade)* | Ten GPIO wire-detection inputs |
-| Onboard ADXL362 *(upgrade)* | Motion-sensitive strike detection |
+| Breadboard | Physical wire puzzle |
+| 10 coloured jumper wires | Removable puzzle wires |
+| Ground jumper wire | Common ground connection |
+| External vibration sensor | Motion-sensitive strike detection |
+| Printed instruction manual | Instructions for Player 2 |
+| Compatible audio device | Sound effects |
 
 ### Board controls
 
 | Resource | Use |
 | --- | --- |
 | `CPU_RESETN` | Reset |
-| `BTNC` | Start, submit, or restart (according to game state) |
-| `SW0–SW4` | Original virtual wire inputs; replaced by Pmod inputs in the upgrade |
+| `BTNC` | Start, submit or restart |
+| `SW0–SW4` | No longer used for the wire puzzle |
 | `SW11–SW8` | Four-bit binary input |
 | `SW7–SW5` | Logic inputs A, B, C |
 | `BTNU / BTNL / BTNR / BTND` | Colour memory choices |
 | `SW15` | Sound enable |
-| VGA / LEDs / seven-segment | Game visuals, strikes, timer, and progress |
+| `Pmod JA/JB` | 10 physical wire inputs |
+| `Pmod JC1` | External vibration sensor input |
+| `VGA` | Gameplay display |
+| `LEDs` | Progress, strikes and sensor status |
+| `Seven-segment display` | Countdown and strike count |
+| `AUD_PWM / AUD_SD` | Sound output |
 
 ## Physical wire detection and schematics
 
-The upgraded first level uses **10 removable wires with permanently assigned colors and pins**. Eight input signals come from **Pmod JA**, and two from **Pmod JB**. All ten removable wires connect their individual FPGA input to a **shared ground rail**.
+The first level uses **10 removable coloured jumper wires
+with permanently assigned colours and FPGA input pins**.
+Eight input signals are connected through **Pmod JA**,
+and two through **Pmod JB**.
 
-The design uses the **internal weak pull-ups of the FPGA input pins**, configured in Vivado, **not external 10 kΩ pull-up resistors**.
+All ten wires connect their individual FPGA inputs to a
+**shared ground rail on the breadboard**.
 
-| Physical wire state | Electrical behavior | FPGA reads |
+The design uses the **internal weak pull-up resistors
+of the FPGA**, configured through the Vivado XDC constraints.
+No external 10 kΩ pull-up resistors are required.
+
+| Physical wire state | Electrical behaviour | FPGA reads |
 | --- | --- | :---: |
-| **Connected** | Input held at ground | `0` (LOW) |
-| **Removed** | Internal pull-up holds input HIGH | `1` (HIGH) |
+| **Connected** | Input connected to the common ground rail | `0` (LOW) |
+| **Removed** | Internal pull-up holds the input HIGH | `1` (HIGH) |
+
+### Wire detection operation
+
+- All 10 wires must be connected before starting the game.
+- Each input signal is synchronized and debounced.
+- Removing a wire changes its input from LOW to HIGH.
+- Removing a correct wire contributes to puzzle completion.
+- Removing an incorrect wire adds one strike.
+- Removing both correct wires unlocks Level 2.
+- All wires must be reconnected before starting a new game.
 
 ### Full wire-puzzle schematic
 
@@ -190,69 +301,144 @@ The design uses the **internal weak pull-ups of the FPGA input pins**, configure
 
 ### Fixed color-to-pin mapping
 
-| Digit | Color | Pmod signal | Proposed top-level input |
+| Digit | Color | Pmod signal | Top-level input |
 | :---: | --- | --- | --- |
-| 0 | Black | JA1 | `wire_in[0]` |
-| 1 | Brown | JA2 | `wire_in[1]` |
-| 2 | Red | JA3 | `wire_in[2]` |
-| 3 | Orange | JA4 | `wire_in[3]` |
-| 4 | Yellow | JA7 | `wire_in[4]` |
-| 5 | Green | JA8 | `wire_in[5]` |
-| 6 | Blue | JA9 | `wire_in[6]` |
-| 7 | Violet | JA10 | `wire_in[7]` |
-| 8 | Grey | JB1 | `wire_in[8]` |
-| 9 | White | JB2 | `wire_in[9]` |
+| 0 | Black | JA1 | `WIRE[0]` |
+| 1 | Brown | JA2 | `WIRE[1]` |
+| 2 | Red | JA3 | `WIRE[2]` |
+| 3 | Orange | JA4 | `WIRE[3]` |
+| 4 | Yellow | JA7 | `WIRE[4]` |
+| 5 | Green | JA8 | `WIRE[5]` |
+| 6 | Blue | JA9 | `WIRE[6]` |
+| 7 | Violet | JA10 | `WIRE[7]` |
+| 8 | Grey | JB1 | `WIRE[8]` |
+| 9 | White | JB2 | `WIRE[9]` |
 
 > [!IMPORTANT]
-> `wire_in` is the **proposed upgraded top-level port**, not a port in the original switch-only design. Configure every JA/JB input as **`LVCMOS33`**, enable the **`PULLUP`** property in the XDC, and confirm all package-pin assignments against Digilent's Nexys A7-100T Master XDC. Never drive the grounded wire inputs as FPGA outputs.
+> `WIRE[9:0]` is the top-level input for the 10 physical wires.
+> All wire inputs use LVCMOS33 and internal pull-up resistors.
+> Never connect the grounded wire inputs to a power pin or
+> configure them as FPGA outputs.
 
-For example, the upgraded XDC will need an internal pull-up constraint on each bit:
+The internal pull-ups are configured in `bomb_defuser.xdc`.
 
 ```tcl
-set_property PULLUP true [get_ports {wire_in[0]}]
-set_property PULLUP true [get_ports {wire_in[1]}]
-# Repeat for wire_in[2] through wire_in[9].
+set_property PULLTYPE PULLUP [get_ports {WIRE[0]}]
+set_property PULLTYPE PULLUP [get_ports {WIRE[1]}]
+# Repeat for WIRE[2] through WIRE[9].
 ```
 
-Each signal must be synchronized and debounced before edge detection, because a loose connector can otherwise create false removal events. The game must confirm **all wires connected** before arming.
+Each input is synchronized and debounced by `wire_sense.v`
+before being processed by the wire puzzle module.
 
-For more wiring details, see [hardware/pin_mapping.md](hardware/pin_mapping.md).
+All 10 wires must be connected before the game can start.
 
-## Accelerometer upgrade
+For more wiring details, see
+[hardware/pin_mapping.md](hardware/pin_mapping.md).
 
-The Nexys A7 includes an onboard **ADXL362** accelerometer, accessed using **SPI**. The planned enhancement counts a sufficiently strong shake as **one strike** in Levels **2–4**, with a tuned threshold and cooldown to avoid multiple penalties for one shake.
+## Shake Detection
 
-Shake detection is disabled during Level 1 because removing physical wires can naturally move the board. The sensor interface should first be tested independently (for example, by reading its device ID) before integrating strike events into the FSM.
+The game uses an external digital vibration sensor connected
+to Pmod JC1 on the Nexys A7.
+
+The `shake_sensor.v` module processes the sensor signal and
+generates a strike pulse when a vibration event is detected.
+
+### Sensor connections
+
+| Sensor pin | Nexys A7 connection |
+| --- | --- |
+| Digital output (DO) | JC1 |
+| GND | JC5 |
+| VCC | JC6 (3.3 V) |
+
+### Activation by game state
+
+| Game state | Shake detection |
+| --- | --- |
+| IDLE | Disabled |
+| Level 1 - Wires | Disabled |
+| Level 2 - Binary | Enabled |
+| Level 3 - Logic | Enabled |
+| Level 4 - Colours | Enabled |
+| DEFUSED | Disabled |
+| BOOM | Disabled |
+
+Shake detection is disabled during Level 1 to prevent
+accidental strikes while removing physical wires.
+
+A cooldown prevents a single shake from generating
+multiple strikes. A short protection period after normal
+button and switch operations reduces false detections.
+
+When a shake is detected:
+
+- One strike is added.
+- The VGA screen flashes red.
+- A SHAKE STRIKE warning is displayed.
+- The strike indicators are updated.
+- Three total strikes result in BOOM.
+
+LED3 displays the live sensor level during gameplay and
+can be used when adjusting sensor sensitivity.
+
+Sensor polarity and sensitivity can be configured using
+the `ACTIVE_HIGH` and `EDGES_NEEDED` parameters in
+`bomb_top.v`.
+
+> [!NOTE]
+> Use a sensor compatible with 3.3 V FPGA logic.
+> Sensor sensitivity must be verified on the physical board.
 
 ## Repository structure
 
-The source archive uses the following directories. Documentation and hardware folders are added as the project develops.
-
 ```text
 Bomb_Defuser_FF/
-├── sources/                   # Synthesizable Verilog modules
+├── sources/
 │   ├── bomb_top.v
 │   ├── bomb_ctrl.v
 │   ├── mod_wires.v
 │   ├── mod_binary.v
 │   ├── mod_logic.v
 │   ├── mod_colours.v
-│   └── ...
-├── simulation/                # Verilog testbenches
-├── constraints/               # Nexys A7 .xdc pin/timing constraints
-├── utilities/                 # ROM generation helper scripts
+│   ├── wire_sense.v
+│   ├── shake_sensor.v
+│   ├── tick_gen.v
+│   ├── countdown.v
+│   ├── lfsr24.v
+│   ├── debounce.v
+│   ├── sync_switches.v
+│   ├── vga_sync.v
+│   ├── renderer.v
+│   ├── font_rom.v
+│   ├── gate_rom.v
+│   ├── sevenseg.v
+│   └── beeper.v
+├── simulation/
+│   ├── tb_bomb_top.v
+│   ├── tb_bomb_ctrl.v
+│   ├── tb_mod_wires.v
+│   ├── tb_mod_binary.v
+│   ├── tb_mod_logic.v
+│   ├── tb_mod_colours.v
+│   ├── tb_wire_sense.v
+│   ├── tb_shake_sensor.v
+│   └── tb_vga_sync.v
+├── constraints/
+│   └── bomb_defuser.xdc
+├── utilities/
+│   └── gen_roms.py
 ├── hardware/
 │   ├── schematics/
-│   │   ├── wire_puzzle_overview.png
-│   │   ├── wire_input_connected.png
-│   │   └── wire_input_removed.png
 │   └── pin_mapping.md
-├── docs/                      # Project report and test evidence (as added)
+├── docs/
 ├── .gitignore
 └── README.md
 ```
 
-Keep project source code, constraints, testbenches, and reproducible scripts in Git. Exclude generated Vivado caches, temporary logs, simulation databases, and run products using `.gitignore`.
+Keep source code, constraints, testbenches and documentation
+in Git. Exclude generated Vivado caches, temporary logs
+and simulation databases using `.gitignore`.
 
 ## Getting started with Vivado
 
@@ -284,22 +470,48 @@ cd Bomb_Defuser_FF
 9. Connect the VGA monitor and test the gameplay on the actual board.
 
 > [!NOTE]
-> The supplied baseline is a **source archive**, not a ready-made portable Vivado `.xpr` project or verified `.bit` file. Import and verify the design on your machine. When testing the physical-wire upgrade, update the top-level ports and XDC mappings **before** programming the FPGA.
+> This repository contains the Verilog source files,
+> constraints and simulation testbenches rather than
+> a complete portable Vivado project.
+>
+> Import the source files and constraints into Vivado,
+> verify timing closure, generate the bitstream and
+> test the game on the Nexys A7.
+
+> [!WARNING]
+> The existing `gen_roms.py` utility can regenerate the
+> old switch-based `mod_wires.v`. Do not allow it to
+> overwrite the current physical-wire implementation.
 
 ## Simulation and hardware verification
 
-| Test area | Minimum verification |
+| Test area | Verification |
 | --- | --- |
-| Game FSM | Correct level order, start/restart behavior, 3-strike loss, and timer expiration |
-| VGA | Correct 640 × 480 timing and readable graphics on the target monitor |
-| Binary and logic | Correct and incorrect values accepted exactly as expected |
-| Colour memory | Three-stage rule; previously blinked colors rejected |
-| Wire sensing *(upgrade)* | All 10 inputs read LOW when connected and HIGH when removed; no repeated events from bounce |
-| Wire puzzle *(upgrade)* | Distinct targets, either removal order, green feedback, and one strike per wrong wire |
-| ADXL362 *(upgrade)* | SPI communication, actual acceleration samples, threshold tuning, cooldown, and Level 1 disable |
-| System integration | LEDs, seven-segment, sound, all puzzle transitions, and timing closure |
+| Game FSM | Level progression, start, restart and reset |
+| Countdown | Three-minute timer and timeout failure |
+| Strike system | BOOM after three strikes |
+| VGA | 640 × 480 timing and readable graphics |
+| Wire sensing | All 10 physical wire inputs detected correctly |
+| Wire puzzle | Two correct wires required; incorrect wire generates a strike |
+| Binary puzzle | Correct and incorrect binary submissions |
+| Logic puzzle | Gate evaluation and target output checking |
+| Colour memory | Three-stage reverse memory rules |
+| Shake sensor | Detection during Levels 2–4 only |
+| Shake cooldown | Prevention of repeated accidental strikes |
+| Sound effects | Countdown, strike, victory and failure sounds |
+| System integration | Complete gameplay and hardware operation |
+| Timing closure | Non-negative WNS and no failing timing endpoints |
 
-Keep simulation waveforms, board photographs, observed test results, Vivado version, known issues, and final demonstration evidence in `docs/`. Do not mark a test as passed until it has been performed.
+Simulation testbenches are provided in the `simulation/`
+directory.
+
+Initial hardware operation with the physical wire setup
+has been confirmed. Final verification includes complete
+gameplay, shake sensor sensitivity, sound effects and
+VGA display alignment.
+
+Test results and hardware demonstration evidence should
+be recorded in the `docs/` directory.
 
 ## Team members and responsibilities
 
