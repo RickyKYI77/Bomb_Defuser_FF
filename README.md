@@ -2,7 +2,7 @@
 
 **A two-player FPGA puzzle game built with Verilog HDL**
 
-**CPE222 — Digital Electronics and Logic Design**  
+**CPE 222 — Digital Electronics and Logic Design**  
 **GP-15 · FIVE FARMERS**  
 King Mongkut's University of Technology Thonburi (KMUTT)
 
@@ -13,7 +13,7 @@ Bomb Defuser is a cooperative digital-logic game running on the **Digilent Nexys
 > [!IMPORTANT]
 > **Implementation status:** The current version includes four
 > puzzle modules, 10 physical breadboard wires connected through
-> Pmod JA/JB, external vibration sensing through Pmod JC1,
+> Pmod JA/JB, motion sensing using the onboard ADXL362 accelerometer,
 > VGA graphics, and sound effects.
 >
 > Initial hardware operation has been confirmed. Full gameplay,
@@ -32,7 +32,7 @@ Bomb Defuser is a cooperative digital-logic game running on the **Digilent Nexys
 | Gameplay | Resistor wires → Binary → Logic gates → Colour memory |
 | Game limit | 3 minutes; 3 strikes maximum |
 | External wire interface | 10 removable coloured wires through Pmod JA/JB |
-| Motion input | External vibration sensor through Pmod JC1 |
+| Motion input | Onboard ADXL362 three-axis accelerometer |
 | Shake detection | Enabled during Levels 2–4 |
 | Sound | Countdown, strike, victory and failure effects |
 
@@ -184,7 +184,8 @@ flowchart TD
     Puzzles -->|Solved / strike pulses| Control
     Control -->|Module selection| Puzzles
 
-    Motion["External vibration sensor - JC1"] --> Shake["Shake detection"]
+    Motion["Onboard ADXL362 accelerometer"] --> SPI["SPI interface"]
+    SPI --> Shake["Shake detection"]
     Control -->|Enable during Levels 2-4| Shake
     Shake -->|Shake strike pulse| Control
 
@@ -215,7 +216,7 @@ flowchart TD
 
 - `wire_sense.v` — Synchronizes and debounces the 10 physical wire inputs and detects wire removal events.
 - `mod_wires.v` — Handles two-digit target generation, correct wire removal and strike detection.
-- `shake_sensor.v` — Processes external vibration sensor signals through Pmod JC1, with cooldown and false-trigger protection.
+- Shake detection logic — Processes onboard accelerometer information and generates shake-related strike signals.
 - `beeper.v` — Generates countdown, strike, victory and failure sound effects.
 
 ## Hardware and controls
@@ -230,7 +231,6 @@ flowchart TD
 | Breadboard | Physical wire puzzle |
 | 10 coloured jumper wires | Removable puzzle wires |
 | Ground jumper wire | Common ground connection |
-| Built-in vibration sensor | Motion-sensitive strike detection |
 | Printed instruction manual | Instructions for Player 2 |
 | Compatible audio device | Sound effects |
 
@@ -246,8 +246,9 @@ flowchart TD
 | `BTNU / BTNL / BTNR / BTND` | Colour memory choices |
 | `SW15` | Sound enable |
 | `Pmod JA/JB` | 10 physical wire inputs |
+| Onboard ADXL362 | Motion detection through SPI |
 | `VGA` | Gameplay display |
-| `LEDs` | Progress, strikes and sensor status |
+| `LEDs` | Progress and strike indicators |
 | `Seven-segment display` | Countdown and strike count |
 | `AUD_PWM / AUD_SD` | Sound output |
 
@@ -337,10 +338,11 @@ For more wiring details, see
 
 ## Shake Detection
 
-The game uses a built-in digital vibration sensor on the Nexys A7.
-
-The `shake_sensor.v` module processes the sensor signal and
-generates a strike pulse when a vibration event is detected.
+The game uses the onboard ADXL362 three-axis accelerometer
+integrated into the Nexys A7-100T development board. The sensor
+communicates with the FPGA through an SPI interface and provides
+motion information for detecting excessive board movement.
+No external vibration sensor or additional Pmod connection is required.
 
 ### Activation by game state
 
@@ -354,31 +356,13 @@ generates a strike pulse when a vibration event is detected.
 | DEFUSED | Disabled |
 | BOOM | Disabled |
 
-Shake detection is disabled during Level 1 to prevent
-accidental strikes while removing physical wires.
+Shake detection is disabled during Level 1 to prevent accidental
+strikes while removing physical wires. During Levels 2–4, detected
+excessive movement generates a strike signal for the main game
+controller. Three accumulated strikes result in BOOM.
 
-A cooldown prevents a single shake from generating
-multiple strikes. A short protection period after normal
-button and switch operations reduces false detections.
-
-When a shake is detected:
-
-- One strike is added.
-- The VGA screen flashes red.
-- A SHAKE STRIKE warning is displayed.
-- The strike indicators are updated.
-- Three total strikes result in BOOM.
-
-LED3 displays the live sensor level during gameplay and
-can be used when adjusting sensor sensitivity.
-
-Sensor polarity and sensitivity can be configured using
-the `ACTIVE_HIGH` and `EDGES_NEEDED` parameters in
-`bomb_top.v`.
-
-> [!NOTE]
-> Use a sensor compatible with 3.3 V FPGA logic.
-> Sensor sensitivity must be verified on the physical board.
+Motion sensitivity, strike feedback and protection against repeated
+or accidental triggers should be verified during hardware testing.
 
 ## Repository structure
 
@@ -392,7 +376,6 @@ Bomb_Defuser_FF/
 │   ├── mod_logic.v
 │   ├── mod_colours.v
 │   ├── wire_sense.v
-│   ├── shake_sensor.v
 │   ├── tick_gen.v
 │   ├── countdown.v
 │   ├── lfsr24.v
@@ -412,7 +395,6 @@ Bomb_Defuser_FF/
 │   ├── tb_mod_logic.v
 │   ├── tb_mod_colours.v
 │   ├── tb_wire_sense.v
-│   ├── tb_shake_sensor.v
 │   └── tb_vga_sync.v
 ├── constraints/
 │   └── bomb_defuser.xdc
@@ -425,6 +407,10 @@ Bomb_Defuser_FF/
 ├── .gitignore
 └── README.md
 ```
+
+The tree above lists the core project files. Include the actual onboard
+accelerometer/SPI source files and corresponding testbenches from the
+final Vivado project; their filenames must match the repository.
 
 Keep source code, constraints, testbenches and documentation
 in Git. Exclude generated Vivado caches, temporary logs
@@ -487,7 +473,7 @@ cd Bomb_Defuser_FF
 | Logic puzzle | Gate evaluation and target output checking |
 | Colour memory | Three-stage reverse memory rules |
 | Shake sensor | Detection during Levels 2–4 only |
-| Shake cooldown | Prevention of repeated accidental strikes |
+| Shake detection reliability | Verify sensitivity and check for repeated accidental strikes |
 | Sound effects | Countdown, strike, victory and failure sounds |
 | System integration | Complete gameplay and hardware operation |
 | Timing closure | Non-negative WNS and no failing timing endpoints |
@@ -497,7 +483,7 @@ directory.
 
 Initial hardware operation with the physical wire setup
 has been confirmed. Final verification includes complete
-gameplay, shake sensor sensitivity, sound effects and
+gameplay, accelerometer sensitivity, sound effects and
 VGA display alignment.
 
 Test results and hardware demonstration evidence should
@@ -541,6 +527,7 @@ Open a Pull Request targeting `main`, describe the changes and tests, request a 
 - [Digilent Nexys A7 Reference Manual](https://digilent.com/reference/programmable-logic/nexys-a7/reference-manual)
 - [Digilent Nexys A7-100T Master XDC](https://github.com/Digilent/digilent-xdc/blob/master/Nexys-A7-100T-Master.xdc)
 - [AMD Vivado Documentation](https://docs.amd.com/)
+- [Analog Devices ADXL362 product information and datasheet](https://www.analog.com/en/products/adxl362.html)
 - VESA **640 × 480** VGA timing specification
 
 This project is developed for academic use. Any third-party code, designs, or assets incorporated into the project should be credited in the repository and final report.
